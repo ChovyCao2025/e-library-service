@@ -42,7 +42,7 @@ public final class LendingDtos {
         /** 被借阅书籍的雪花识别码，以十进位字串输出。 */
         private final String bookId;
 
-        /** 借阅状态，目前为 {@code BORROWED} 或 {@code RETURNED}。 */
+        /** 借阅状态：{@code BORROWED}、{@code RETURNED} 或 {@code EXPIRED}。 */
         private final LoanStatus status;
 
         /** 借阅成功时间，以 UTC ISO-8601 格式输出。 */
@@ -51,20 +51,26 @@ public final class LendingDtos {
         /** 应归还时间，以 UTC ISO-8601 格式输出。 */
         private final Instant dueAt;
 
-        /** 实际归还时间；尚未归还时为 {@code null}。 */
-        private final Instant returnedAt;
+        /** 归还或到期关闭时间；仍在借阅期内时为 {@code null}。 */
+        private final Instant closedAt;
 
         /** 归还原因，例如 {@code MANUAL} 或 {@code EXPIRED}；尚未归还时为 {@code null}。 */
         private final ReturnReason returnReason;
 
         /** 将资料库 UTC 时间转为具时区语义的 API Instant。 */
-        public static LoanResponse from(LoanRow row) {
-            // MySQL DATETIME 栏位依专案约定保存 UTC，此处明确套用 UTC 后再输出 ISO-8601 时间。
+        public static LoanResponse from(LoanRow row, Instant now) {
+            var loan = row.toDomain();
+            LoanStatus effectiveStatus = loan.statusAt(now);
+            Instant effectiveClosedAt = loan.getClosedAt();
+            ReturnReason effectiveReason = loan.getReturnReason();
+            if (effectiveStatus == LoanStatus.EXPIRED && effectiveClosedAt == null) {
+                effectiveClosedAt = loan.getDueAt();
+                effectiveReason = ReturnReason.EXPIRED;
+            }
             return new LoanResponse(Long.toUnsignedString(row.getRequestId()), Long.toUnsignedString(row.getLoanId()),
-                    Long.toUnsignedString(row.getBookId()), row.getStatus(),
+                    Long.toUnsignedString(row.getBookId()), effectiveStatus,
                     row.getBorrowedAt().toInstant(ZoneOffset.UTC), row.getDueAt().toInstant(ZoneOffset.UTC),
-                    row.getReturnedAt() == null ? null : row.getReturnedAt().toInstant(ZoneOffset.UTC),
-                    row.getReturnReason());
+                    effectiveClosedAt, effectiveReason);
         }
     }
 

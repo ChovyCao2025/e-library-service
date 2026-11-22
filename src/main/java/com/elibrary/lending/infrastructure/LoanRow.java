@@ -1,12 +1,15 @@
 package com.elibrary.lending.infrastructure;
 
+import com.elibrary.lending.domain.Loan;
 import com.elibrary.lending.domain.LoanStatus;
 import com.elibrary.lending.domain.ReturnReason;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 /** 借阅生命周期的持久化查询模型。 */
 @Getter
@@ -24,7 +27,7 @@ public class LoanRow {
     private Integer activeKey;
     private LocalDateTime borrowedAt;
     private LocalDateTime dueAt;
-    private LocalDateTime returnedAt;
+    private LocalDateTime closedAt;
     private ReturnReason returnReason;
     private String policyVersion;
 
@@ -33,21 +36,37 @@ public class LoanRow {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
-    /** 建立首次借出的持久化资料；栏位值同时供 INSERT、API 回应与事件使用。 */
-    public static LoanRow borrowed(long loanId, long requestId, long userId, long bookId,
-                                   LocalDateTime borrowedAt, LocalDateTime dueAt,
-                                   String policyVersion) {
+    /** 将领域 Loan 转成 MyBatis 写入与查询模型。 */
+    public static LoanRow fromDomain(Loan domain) {
         LoanRow loan = new LoanRow();
-        loan.setLoanId(loanId);
-        loan.setRequestId(requestId);
-        loan.setUserId(userId);
-        loan.setBookId(bookId);
-        loan.setStatus(LoanStatus.BORROWED);
-        loan.setBorrowedAt(borrowedAt);
-        loan.setDueAt(dueAt);
-        loan.setPolicyVersion(policyVersion);
-        loan.setCreatedAt(borrowedAt);
-        loan.setUpdatedAt(borrowedAt);
+        loan.setLoanId(domain.getId());
+        loan.setRequestId(domain.getRequestId());
+        loan.setUserId(domain.getMemberId());
+        loan.setBookId(domain.getBookId());
+        loan.setStatus(domain.getStatus());
+        loan.setBorrowedAt(toDb(domain.getBorrowedAt()));
+        loan.setDueAt(toDb(domain.getDueAt()));
+        loan.setClosedAt(domain.getClosedAt() == null ? null : toDb(domain.getClosedAt()));
+        loan.setReturnReason(domain.getReturnReason());
+        loan.setPolicyVersion(domain.getPolicyVersion());
+        loan.setVersion(domain.getVersion());
+        loan.setCreatedAt(loan.getBorrowedAt());
+        loan.setUpdatedAt(loan.getClosedAt() == null ? loan.getBorrowedAt() : loan.getClosedAt());
         return loan;
+    }
+
+    /** 将资料库 UTC 时间还原成不依赖持久化框架的领域 Loan。 */
+    public Loan toDomain() {
+        return Loan.restore(loanId, requestId, userId, bookId,
+                toInstant(borrowedAt), toInstant(dueAt), policyVersion, status,
+                closedAt == null ? null : toInstant(closedAt), returnReason, version);
+    }
+
+    private static LocalDateTime toDb(Instant value) {
+        return LocalDateTime.ofInstant(value, ZoneOffset.UTC);
+    }
+
+    private static Instant toInstant(LocalDateTime value) {
+        return value.toInstant(ZoneOffset.UTC);
     }
 }

@@ -45,6 +45,10 @@ export function hotspot() {
     },
   );
   check(response, {
-    'borrow decided': (r) => [201, 409, 503].includes(r.status),
+    'borrow decided': (r) => {
+      if (r.status !== 200) return false;
+      const code = r.json('code');
+      return ['0000', 'NO_LICENSE_AVAILABLE', 'ALREADY_BORROWED'].includes(code);
+    },
   });
 }

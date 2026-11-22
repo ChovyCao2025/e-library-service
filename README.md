@@ -7,13 +7,13 @@
 ![Elasticsearch](https://img.shields.io/badge/Elasticsearch-9.2-005571)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-E-Library 是一個以 Java 21 與 Spring Boot 4 建立的電子圖書館後端範例。專案採用模組化單體與分層架構，實作書目瀏覽、借閱、歸還、持久化冪等、庫存與使用者配額控制，以及交易式 Outbox。
+E-Library 是一個以 Java 21 與 Spring Boot 4 建立的電子圖書館後端範例。專案採用模組化單體與分層架構，實作書目瀏覽、借閱、歸還、持久化冪等、數位授權容量與會員借閱規則，以及交易式 Outbox。
 
-MySQL 保存全部權威業務狀態；借閱、歸還、庫存、配額、冪等結果與 Outbox 均在本地交易中維護。
+MySQL 保存全部權威業務狀態；會員、授權容量、借閱、冪等結果與 Outbox 均在本地交易中維護。
 
 > **範圍假設**
 >
-> 本專案將「瀏覽書籍」定義為瀏覽書目與中繼資料。題目將「瀏覽、借閱、閱讀」列為不同能力，而明確功能清單未要求正文交付，因此 PDF/EPUB 儲存、串流閱讀、下載與 DRM 不包含在本次實作範圍。
+> 本專案將「瀏覽書籍」定義為瀏覽書目與中繼資料。電子書採有限並發授權，數位期刊採無限並發授權。PDF/EPUB 儲存、串流閱讀、下載與 DRM 不包含在本次實作範圍。
 
 ## 功能範圍
 
@@ -21,11 +21,21 @@ MySQL 保存全部權威業務狀態；借閱、歸還、庫存、配額、冪�
 | --- | --- | --- |
 | 瀏覽書籍 | 已完成 | 可選 Elasticsearch 書名前綴搜尋、分類、語言、格式篩選及 bookId 尋址分頁 |
 | 查詢書籍詳細資料 | 已完成 | 書目資料、出版資訊與目前可借數量 |
-| 借閱書籍 | 已完成 | 配額與庫存終裁、持久化冪等、同書重複借閱保護 |
-| 歸還書籍 | 已完成 | 手動與到期歸還，共用冪等交易流程 |
+| 借閱書籍 | 已完成 | 會員與授權終裁、持久化冪等、同書重複借閱保護 |
+| 歸還書籍 | 已完成 | 手動歸還與到期關閉，終態重放保持穩定 |
 | 查看目前借閱 | 已完成 | 依狀態查詢使用者借閱，支援 loanId 尋址分頁 |
-| 管理書目與庫存 | 已完成 | 新增、樂觀鎖更新、上架、下架與調整借閱席位 |
+| 管理書目與授權 | 已完成 | 新增、樂觀鎖更新、上架、下架與調整電子書授權席位 |
 | 數位內容閱讀 | 範圍外 | 後續可加入短效內容授權 URL 與獨立內容服務 |
+
+## 業務假設
+
+1. `EBOOK` 依圖書館購買的授權席位限制同時有效的 Loan 數量。
+2. `JOURNAL` 採訂閱制無限並發授權，但仍計入會員個人的借閱上限。
+3. 借期為 14 天；`dueAt` 到達後立即失效，數位內容沒有逾期罰款。
+4. 每位有效會員同時最多借閱 5 項，同一會員不能重複借閱同一書目。
+5. 會員由種子資料預置；服務會驗證會員存在且狀態為 `ACTIVE`。
+6. 身分由受信任閘道注入，本機開發模式才直接使用模擬身分標頭。
+7. 目前範圍不包含預約、續借、閱讀器、DRM、通知與推薦。
 
 ## 架構概覽
 
@@ -47,12 +57,9 @@ flowchart LR
 ```
 
 - `catalog`：書目、中繼資料、上架狀態與管理操作。
-- `lending`：借閱請求、權威庫存、使用者配額與 Loan。
+- `lending`：會員規則、數位授權容量、Loan 狀態機與借還交易。
 - `shared`：錯誤模型、身分上下文、ID、設定與 Outbox。
 - `application` 編排用例與交易，`domain` 保存領域型別，`infrastructure` 實作資料庫及外部系統，`interfaces` 提供 HTTP API。
-
-完整說明請參閱 [架構文件](docs/architecture.md)、[API 文件](docs/api.md) 與
-[效能基準](docs/performance/README.md)。
 
 ## 快速開始
 
@@ -104,7 +111,7 @@ Windows PowerShell：
 - 健康檢查：<http://localhost:8080/actuator/health>
 - Prometheus 指標：<http://localhost:8080/actuator/prometheus>
 
-Flyway 會自動建立資料表，並加入 100 本一般測試書籍及一本單席位熱點書籍 `2000001`。
+Flyway 會自動建立資料表，加入電子書、無限授權期刊、一本單席位熱點電子書 `2000001`，以及開發與負載測試會員。
 
 ## API 快速示例
 
@@ -142,15 +149,65 @@ X-Role: ADMIN
 
 正式環境由閘道完成驗證並重新注入身分標頭；服務不得直接信任外部使用者提供的同名標頭。
 
+## API 與資料模型
+
+目前 HTTP 端點如下；所有業務端點使用 `Resp<T>`，成功碼為 `0000`。
+
+| 方法 | 路徑 | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/v1/books` | 依書名、分類、語言與格式瀏覽已上架書目 |
+| `GET` | `/api/v1/books/{bookId}` | 查詢書目及即時授權容量 |
+| `POST` | `/api/v1/loans` | 以 `Idempotency-Key` 建立或重放借閱 |
+| `GET` | `/api/v1/loans/{loanId}` | 查詢目前使用者的一筆借閱 |
+| `POST` | `/api/v1/loans/{loanId}/return` | 歸還目前使用者的借閱 |
+| `GET` | `/api/v1/users/me/loans` | 依 `BORROWED`、`RETURNED`、`EXPIRED` 或 `ALL` 查詢借閱 |
+| `POST` | `/api/v1/admin/books` | 建立 `DRAFT` 書目與初始授權 |
+| `PUT` | `/api/v1/admin/books/{bookId}` | 依版本號更新書目 |
+| `POST` | `/api/v1/admin/books/{bookId}/publish` | 上架書目 |
+| `POST` | `/api/v1/admin/books/{bookId}/offline` | 下架書目 |
+| `PUT` | `/api/v1/admin/books/{bookId}/capacity` | 調整電子書授權席位 |
+
+書目回應中的 `availability` 直接由 MySQL 的授權條款與有效 Loan 組裝：
+
+```json
+{
+  "capacityType": "LIMITED",
+  "licensedSeats": 5,
+  "available": 4,
+  "hasCapacity": true,
+  "asOf": "2026-11-22T08:00:00Z",
+  "source": "DATABASE"
+}
+```
+
+MySQL 目前只有一份 Flyway 基線 `V1__initial_schema.sql`，其中包含最終表結構與本機演示資料：
+
+| 表 | 當前職責 |
+| --- | --- |
+| `category`、`book` | 分類、書目資料、格式、上架狀態與樂觀鎖版本 |
+| `members` | 會員身分及 `ACTIVE` / `SUSPENDED` 狀態 |
+| `lending_capacity` | `LIMITED` 席位數或 `UNLIMITED` 授權條款 |
+| `borrow_request` | `(user_id, idem_key)` 唯一的持久化借閱請求 |
+| `loan` | 借閱事實、期限、關閉原因與狀態 |
+| `outbox_event` | 與業務交易共同提交的待發布領域事件 |
+
+Loan 由 `BORROWED` 經手動歸還進入 `RETURNED`，或在 `due_at` 到達時進入 `EXPIRED`。所有額度與可借判斷統一採用 `status = 'BORROWED' AND due_at > now`；查詢會即時呈現到期狀態，懶結算與 Worker 負責將該狀態持久化。借閱交易按冪等請求、會員、書目、授權容量的順序處理競爭，其中會員、書目與授權容量使用資料庫行鎖。
+
+穩定錯誤碼集中在 `ErrorCode`：
+
+| 範圍 | 錯誤碼 |
+| --- | --- |
+| 輸入與身分 | `VALIDATION_FAILED`、`MISSING_IDEMPOTENCY_KEY`、`UNAUTHENTICATED`、`FORBIDDEN` |
+| 資源 | `BOOK_NOT_FOUND`、`MEMBER_NOT_FOUND`、`LOAN_NOT_FOUND` |
+| 借閱規則 | `NO_LICENSE_AVAILABLE`、`BOOK_NOT_BORROWABLE`、`MEMBER_SUSPENDED`、`ALREADY_BORROWED`、`LOAN_LIMIT_EXCEEDED`、`LOAN_NOT_ACTIVE` |
+| 管理與並發 | `DUPLICATE_ISBN`、`CAPACITY_BELOW_ACTIVE_LOANS`、`CAPACITY_NOT_LIMITED`、`FORMAT_CHANGE_NOT_ALLOWED`、`VERSION_CONFLICT`、`IDEMPOTENCY_KEY_REUSED` |
+| 服務狀態 | `RATE_LIMITED`、`SEARCH_UNAVAILABLE`、`INTERNAL_ERROR` |
+
 ## 專案結構
 
 ```text
 .
 ├── .github/workflows/ci.yml      # GitHub Actions 建置與測試
-├── docs/
-│   ├── architecture.md           # 架構、資料一致性與設計取捨
-│   ├── api.md                    # HTTP API 與錯誤格式
-│   └── design/                   # 設計文件版本歸檔
 ├── load-tests/k6-smoke.js        # k6 冒煙與熱點競爭情境
 ├── src/main/java/com/elibrary/
 │   ├── catalog/                  # 書目邊界上下文
@@ -160,7 +217,7 @@ X-Role: ADMIN
 │       ├── outbox/               # 交易式事件的領域、應用及基礎設施
 │       └── web/                  # API、錯誤處理及可信身分
 ├── src/main/resources/
-│   ├── db/migration/             # Flyway 版本化遷移
+│   ├── db/migration/             # 綠地專案的單一 Flyway 基線
 │   └── mybatis/                  # MyBatis XML SQL
 ├── src/test/                     # 單元、架構與 Testcontainers 測試
 ├── compose.yaml                  # 本地基礎設施
@@ -172,15 +229,16 @@ X-Role: ADMIN
 ## 核心工程決策
 
 1. **模組化單體**：題目規模適合單一部署單元；依業務上下文分包，保留未來拆分邊界。
-2. **MySQL 單一權威**：條件更新、資料列鎖、唯一鍵與 CHECK constraint 共同維護業務不變量。
+2. **MySQL 單一權威**：會員、授權條款、Loan、冪等請求與 Outbox 都以 MySQL 為準。
 3. **持久化冪等**：`(userId, Idempotency-Key)` 對應穩定 requestId 與 loanId，回應遺失後仍可安全重放。
-4. **固定鎖順序**：借閱與歸還採相同資源鎖順序，降低死鎖循環風險。
-5. **交易式 Outbox**：業務資料與事件共同提交；提交後立即非同步投遞，XXL-JOB 掃描遺漏與重試事件。
-6. **MyBatis XML**：Mapper 介面只保存方法契約；SQL 採顯式欄位清單，並由架構測試禁止行內 SQL 註解。
-7. **簡單尋址分頁**：書目與借閱列表直接使用上一頁最後一筆 ID，保留穩定分頁且避免額外協議複雜度。
-8. **統一 API 回應**：業務端點一律回傳 `Resp<T>`，HTTP 傳輸狀態統一為 `200 OK`，呼叫端依 `code` 判斷業務結果。
-9. **受控使用 Lombok**：只生成依賴注入構造器與存取方法；領域校驗、設定預設值及外部客戶端初始化仍使用顯式程式碼。
-10. **可重建搜尋投影**：有 `q` 的書目搜尋使用 Elasticsearch；MySQL 保存權威書目與即時庫存，Outbox 事件按書目版本更新索引。
+4. **事實計數**：有效 Loan 統一定義為 `BORROWED AND due_at > now`，授權與會員額度由有效 Loan 派生，不維護可漂移的剩餘計數。
+5. **固定鎖順序**：借閱依序取得冪等請求、會員、書目與授權容量，將同一會員或同一書目的競爭序列化。
+6. **到期雙層處理**：所有判斷直接比較 `dueAt`；懶結算與 Worker 只整理 `EXPIRED` 持久化狀態。
+7. **交易式 Outbox**：業務資料與事件共同提交；提交後立即非同步投遞，XXL-JOB 掃描遺漏與重試事件。
+8. **MyBatis XML**：Mapper 介面只保存方法契約；SQL 採顯式欄位清單，並由架構測試禁止行內 SQL 註解。
+9. **簡單尋址分頁**：書目與借閱列表使用上一頁最後一筆 ID，保留穩定分頁並避免深 offset。
+10. **統一 API 回應**：業務端點回傳 `Resp<T>`，呼叫端依穩定 `code` 判斷結果。
+11. **可重建搜尋投影**：Elasticsearch 只保存書目；即時授權可用性由 MySQL 有效 Loan 批量派生。
 
 ## 設定
 
@@ -225,10 +283,10 @@ X-Role: ADMIN
 
 測試分為：
 
-- 單元測試：書目領域值物件、冪等鍵與 ID 產生器。
+- 單元測試：借閱規則、Loan 到期邊界、授權容量、書目值物件、冪等鍵與 ID 產生器。
 - 架構測試：領域層依賴規則，以及禁止 MyBatis 行內 SQL 註解。
-- MySQL 整合測試：使用 Testcontainers 驗證借閱重放、售罄、重複歸還與計數不變量。
-- 搜尋整合測試：使用真實 MySQL 與 Elasticsearch 驗證回填、前綴查詢、庫存組裝及外部版本幂等。
+- MySQL 整合測試：使用 Testcontainers 驗證有限授權競爭、期刊無限授權、會員上限、到期重借、冪等與停用會員。
+- 搜尋整合測試：使用真實 MySQL 與 Elasticsearch 驗證回填、前綴查詢、授權可用性組裝及外部版本冪等。
 - 負載冒煙：`k6 run load-tests/k6-smoke.js`。
 
 MySQL 與 Elasticsearch 整合測試需要可用的 Docker 環境，缺少 Docker 時會依 Testcontainers 設定跳過。
@@ -236,9 +294,8 @@ MySQL 與 Elasticsearch 整合測試需要可用的 Docker 環境，缺少 Docke
 ## 已知限制
 
 - 數位正文、閱讀器、內容授權與 DRM 尚未實作。
+- 授權目前以單一 `LIMITED` 或 `UNLIMITED` 條款表示，尚未建模供應商合約、授權批次與計次計費。
 - Elasticsearch 目前維持書名開頭比對語義；相關性、多語言分析器與模糊搜尋屬於後續搜尋能力。
 - RocketMQ、XXL-JOB 聯合故障與積壓恢復仍需在完整基礎設施環境驗收。
 
-## 參與開發
-
-請先閱讀 [CONTRIBUTING.md](CONTRIBUTING.md)。本專案採用 [MIT License](LICENSE)。
+本專案採用 [MIT License](LICENSE)。

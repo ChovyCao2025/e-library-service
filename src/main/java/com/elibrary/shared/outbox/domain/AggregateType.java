@@ -11,7 +11,7 @@ import java.util.Arrays;
 public enum AggregateType {
     BOOK("Book", "catalog-book"),
     LOAN("Loan", "lending-loan"),
-    LENDING_STOCK("LendingStock", "lending-stock");
+    LENDING_CAPACITY("LendingCapacity", "lending-capacity");
 
     private final String wireValue;
     private final String topic;

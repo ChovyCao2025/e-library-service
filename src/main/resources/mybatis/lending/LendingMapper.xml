@@ -1,42 +1,18 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.elibrary.lending.infrastructure.LendingMapper">
-  <!-- 显式栏位清单配合 JavaBean 映射，资料表新增栏位不会改变既有查询结果。 -->
   <sql id="loanColumns">
     loan_id, request_id, user_id, book_id, status, active_key, borrowed_at,
-    due_at, returned_at, return_reason, policy_version, version, created_at, updated_at
+    due_at, closed_at, return_reason, policy_version, version, created_at, updated_at
   </sql>
 
-  <!-- 使用者借阅帐户保存权威活跃借阅数，条件更新直接维护配额上限。 -->
-  <insert id="ensureAccount">
-    INSERT IGNORE INTO user_lending_account(user_id, active_count, version, updated_at)
-    VALUES (#{userId}, 0, 0, #{now})
-  </insert>
-
-  <select id="lockAccount" resultType="integer">
-    SELECT active_count
-    FROM user_lending_account
-    WHERE user_id = #{userId}
+  <select id="lockMember" resultType="com.elibrary.lending.infrastructure.MemberRow">
+    SELECT member_id, name, status
+    FROM members
+    WHERE member_id = #{memberId}
     FOR UPDATE
   </select>
 
-  <update id="occupyQuota">
-    UPDATE user_lending_account
-    SET active_count = active_count + 1, version = version + 1, updated_at = #{now}
-    WHERE user_id = #{userId} AND active_count &lt; #{maxActive}
-  </update>
-
-  <update id="releaseQuota">
-    UPDATE user_lending_account
-    SET active_count = active_count - 1, version = version + 1, updated_at = #{now}
-    WHERE user_id = #{userId} AND active_count &gt; 0
-  </update>
-
-  <select id="accountVersion" resultType="long">
-    SELECT version FROM user_lending_account WHERE user_id = #{userId}
-  </select>
-
-  <!-- 幂等请求与 Loan 位于同一交易；失败交易不会留下请求资料。 -->
   <insert id="insertRequest">
     INSERT IGNORE INTO borrow_request(
       request_id, user_id, idem_key, book_id, created_at
@@ -45,71 +21,88 @@
     )
   </insert>
 
-  <!-- 唯一键冲突时直接取得既有 Loan，合并原先的请求与 Loan 两次查询。 -->
   <select id="findLoanByIdempotencyKey" resultType="com.elibrary.lending.infrastructure.LoanRow">
     SELECT
       l.loan_id, l.request_id, l.user_id, l.book_id, l.status, l.active_key,
-      l.borrowed_at, l.due_at, l.returned_at, l.return_reason, l.policy_version,
+      l.borrowed_at, l.due_at, l.closed_at, l.return_reason, l.policy_version,
       l.version, l.created_at, l.updated_at
     FROM borrow_request br
     INNER JOIN loan l ON l.request_id = br.request_id
     WHERE br.user_id = #{userId} AND br.idem_key = #{idemKey}
   </select>
 
-  <!-- 书籍库存是唯一权威来源；可借数量只在同一 MySQL 交易中变更。 -->
-  <insert id="initializeStock">
-    INSERT INTO lending_stock(book_id, total_copies, available_copies, version, updated_at)
-    VALUES (#{bookId}, 0, 0, 0, #{now})
+  <insert id="initializeCapacity">
+    INSERT INTO lending_capacity(
+      book_id, capacity_type, licensed_seats, version, updated_at
+    ) VALUES (
+      #{bookId}, #{capacityType}, #{licensedSeats}, 0, #{now}
+    )
   </insert>
 
-  <update id="resizeStock">
-    UPDATE lending_stock
-    SET available_copies = available_copies + (#{newTotal} - total_copies),
-        total_copies = #{newTotal}, version = version + 1, updated_at = #{now}
-    WHERE book_id = #{bookId}
-      AND #{newTotal} BETWEEN 0 AND 100000
-      AND available_copies + (#{newTotal} - total_copies) &gt;= 0
-  </update>
-
-  <select id="findStock" resultType="com.elibrary.lending.infrastructure.LendingStockRow">
-    SELECT book_id, total_copies, available_copies, version, updated_at
-    FROM lending_stock
-    WHERE book_id = #{bookId}
-  </select>
-
-  <select id="findStocks" resultType="com.elibrary.lending.infrastructure.LendingStockRow">
-    SELECT book_id, total_copies, available_copies, version, updated_at
-    FROM lending_stock
-    WHERE book_id IN
-    <foreach collection="bookIds" item="bookId" open="(" separator="," close=")">
-      #{bookId}
-    </foreach>
-  </select>
-
-  <select id="lockStock" resultType="integer">
-    SELECT available_copies
-    FROM lending_stock
+  <select id="lockCapacity" resultType="com.elibrary.lending.infrastructure.LendingCapacityRow">
+    SELECT book_id, capacity_type, licensed_seats, 0 AS active_loans, version, updated_at
+    FROM lending_capacity
     WHERE book_id = #{bookId}
     FOR UPDATE
   </select>
 
-  <update id="occupyStock">
-    UPDATE lending_stock
-    SET available_copies = available_copies - 1, version = version + 1, updated_at = #{now}
-    WHERE book_id = #{bookId} AND available_copies &gt; 0
-  </update>
-
-  <update id="releaseStock">
-    UPDATE lending_stock
-    SET available_copies = available_copies + 1, version = version + 1, updated_at = #{now}
-    WHERE book_id = #{bookId} AND available_copies &lt; total_copies
-  </update>
-
-  <select id="stockVersion" resultType="long">
-    SELECT version FROM lending_stock WHERE book_id = #{bookId}
+  <select id="findCapacity" resultType="com.elibrary.lending.infrastructure.LendingCapacityRow">
+    SELECT c.book_id, c.capacity_type, c.licensed_seats,
+           COUNT(l.loan_id) AS active_loans, c.version, c.updated_at
+    FROM lending_capacity c
+    LEFT JOIN loan l ON l.book_id = c.book_id
+      AND l.status = 'BORROWED' AND l.due_at &gt; #{now}
+    WHERE c.book_id = #{bookId}
+    GROUP BY c.book_id, c.capacity_type, c.licensed_seats, c.version, c.updated_at
   </select>
 
-  <!-- 活跃借阅唯一键处理同一使用者、同一本书的最后一层并发竞争。 -->
+  <select id="findCapacities" resultType="com.elibrary.lending.infrastructure.LendingCapacityRow">
+    SELECT c.book_id, c.capacity_type, c.licensed_seats,
+           COUNT(l.loan_id) AS active_loans, c.version, c.updated_at
+    FROM lending_capacity c
+    LEFT JOIN loan l ON l.book_id = c.book_id
+      AND l.status = 'BORROWED' AND l.due_at &gt; #{now}
+    WHERE c.book_id IN
+    <foreach collection="bookIds" item="bookId" open="(" separator="," close=")">
+      #{bookId}
+    </foreach>
+    GROUP BY c.book_id, c.capacity_type, c.licensed_seats, c.version, c.updated_at
+  </select>
+
+  <update id="updateLicensedSeats">
+    UPDATE lending_capacity
+    SET licensed_seats = #{licensedSeats}, version = version + 1, updated_at = #{now}
+    WHERE book_id = #{bookId} AND capacity_type = 'LIMITED'
+  </update>
+
+  <select id="countActiveByMember" resultType="long">
+    SELECT COUNT(*)
+    FROM loan
+    WHERE user_id = #{memberId} AND status = 'BORROWED' AND due_at &gt; #{now}
+  </select>
+
+  <select id="countActiveByBook" resultType="long">
+    SELECT COUNT(*)
+    FROM loan
+    WHERE book_id = #{bookId} AND status = 'BORROWED' AND due_at &gt; #{now}
+  </select>
+
+  <select id="existsActive" resultType="boolean">
+    SELECT EXISTS(
+      SELECT 1 FROM loan
+      WHERE user_id = #{memberId} AND book_id = #{bookId}
+        AND status = 'BORROWED' AND due_at &gt; #{now}
+    )
+  </select>
+
+  <select id="findOverdueByMemberForUpdate" resultType="com.elibrary.lending.infrastructure.LoanRow">
+    SELECT <include refid="loanColumns"/>
+    FROM loan
+    WHERE user_id = #{memberId} AND status = 'BORROWED' AND due_at &lt;= #{now}
+    ORDER BY due_at, loan_id
+    FOR UPDATE
+  </select>
+
   <insert id="insertLoan">
     INSERT INTO loan(
       loan_id, request_id, user_id, book_id, status, borrowed_at, due_at,
@@ -133,17 +126,41 @@
     FOR UPDATE
   </select>
 
-  <update id="returnLoan">
+  <select id="lockLoanById" resultType="com.elibrary.lending.infrastructure.LoanRow">
+    SELECT <include refid="loanColumns"/>
+    FROM loan
+    WHERE loan_id = #{loanId}
+    FOR UPDATE
+  </select>
+
+  <update id="closeLoan">
     UPDATE loan
-    SET status = #{targetStatus}, returned_at = #{now}, return_reason = #{reason},
-        version = version + 1, updated_at = #{now}
-    WHERE loan_id = #{loanId} AND user_id = #{userId} AND status = #{expectedStatus}
+    SET status = #{loan.status}, closed_at = #{loan.closedAt}, return_reason = #{loan.returnReason},
+        version = #{loan.version}, updated_at = #{now}
+    WHERE loan_id = #{loan.loanId} AND status = 'BORROWED'
   </update>
 
   <select id="listLoans" resultType="com.elibrary.lending.infrastructure.LoanRow">
-    SELECT <include refid="loanColumns"/>
+    SELECT loan_id, request_id, user_id, book_id,
+           CASE WHEN status = 'BORROWED' AND due_at &lt;= #{now}
+                THEN 'EXPIRED' ELSE status END AS status,
+           active_key, borrowed_at, due_at,
+           CASE WHEN status = 'BORROWED' AND due_at &lt;= #{now}
+                THEN due_at ELSE closed_at END AS closed_at,
+           CASE WHEN status = 'BORROWED' AND due_at &lt;= #{now}
+                THEN 'EXPIRED' ELSE return_reason END AS return_reason,
+           policy_version, version, created_at, updated_at
     FROM loan
-    WHERE user_id = #{userId} AND status = #{status}
+    WHERE user_id = #{userId}
+    <if test="status != null and status.name() == 'BORROWED'">
+      AND status = 'BORROWED' AND due_at &gt; #{now}
+    </if>
+    <if test="status != null and status.name() == 'RETURNED'">
+      AND status = 'RETURNED'
+    </if>
+    <if test="status != null and status.name() == 'EXPIRED'">
+      AND (status = 'EXPIRED' OR (status = 'BORROWED' AND due_at &lt;= #{now}))
+    </if>
     <if test="afterLoanId != null">
       AND loan_id &lt; #{afterLoanId}
     </if>
@@ -154,7 +171,7 @@
   <select id="findExpired" resultType="com.elibrary.lending.infrastructure.LoanRow">
     SELECT <include refid="loanColumns"/>
     FROM loan
-    WHERE status = #{status} AND due_at &lt;= #{now}
+    WHERE status = 'BORROWED' AND due_at &lt;= #{now}
     ORDER BY due_at, loan_id
     LIMIT #{limit}
   </select>

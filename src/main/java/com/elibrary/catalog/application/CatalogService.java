@@ -6,8 +6,9 @@ import com.elibrary.catalog.domain.BookStatus;
 import com.elibrary.catalog.infrastructure.BookRow;
 import com.elibrary.catalog.infrastructure.CatalogMapper;
 import com.elibrary.catalog.interfaces.BookDtos;
-import com.elibrary.lending.application.LendingInventoryService;
-import com.elibrary.lending.application.LendingStockReader;
+import com.elibrary.lending.application.AvailabilitySnapshot;
+import com.elibrary.lending.application.LendingAvailabilityReader;
+import com.elibrary.lending.application.LendingCapacityService;
 import com.elibrary.shared.kernel.ClockProvider;
 import com.elibrary.shared.kernel.SnowflakeIdGenerator;
 import com.elibrary.shared.outbox.application.OutboxWriter;
@@ -20,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -35,20 +37,20 @@ import java.util.List;
 @RequiredArgsConstructor
 public class CatalogService {
     private final CatalogMapper mapper;
-    private final LendingInventoryService inventory;
+    private final LendingCapacityService capacityService;
     private final OutboxWriter outbox;
     private final SnowflakeIdGenerator idGenerator;
     private final ClockProvider clock;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<BookSearchReader> searchReaderProvider;
-    private final LendingStockReader stockReader;
+    private final LendingAvailabilityReader availabilityReader;
 
     /**
      * 依识别码取得书目。公开查询会隐藏未上架资料，内部呼叫端可明确要求包含其他状态。
      */
     @Transactional(readOnly = true)
     public BookDtos.BookResponse get(long bookId, boolean includeUnpublished) {
-        // 详情查询一次带回书目与目前库存，避免组装回应时再逐项查询。
+        // 详情查询书目后批量接口补上当前授权可用性。
         BookRow row = mapper.findById(bookId);
 
         // 公开端点将未上架书目视为不存在，避免泄漏草稿或已下架内容。
@@ -57,7 +59,9 @@ public class CatalogService {
         }
 
         // API 模型负责将资料库中的作者 JSON 与数值 ID 转为对外格式。
-        return BookDtos.BookResponse.from(row, objectMapper, clock.now());
+        var now = clock.now();
+        AvailabilitySnapshot availability = availabilityReader.findByBookIds(List.of(bookId)).get(bookId);
+        return BookDtos.BookResponse.from(row, objectMapper, now, availability);
     }
 
     /**
@@ -85,9 +89,12 @@ public class CatalogService {
             rows = rows.subList(0, size);
         }
 
-        // 同一页共用相同的 asOf，让各笔库存快照具有一致的回应时间语意。
+        // 同一页共用相同的 asOf，让各笔授权快照具有一致的回应时间语意。
         var now = clock.now();
-        var items = rows.stream().map(row -> BookDtos.BookResponse.from(row, objectMapper, now)).toList();
+        var bookIds = rows.stream().map(BookRow::getBookId).toList();
+        var availabilities = availabilityReader.findByBookIds(bookIds);
+        var items = rows.stream().map(row -> BookDtos.BookResponse.from(
+                row, objectMapper, now, availabilities.get(row.getBookId()))).toList();
 
         // 下一页直接回传本页最后一个 bookId；最后一页不再提供位置。
         String nextBookId = hasMore
@@ -109,12 +116,13 @@ public class CatalogService {
             }
 
             var bookIds = matches.stream().map(BookSearchView::getBookId).toList();
-            var stocks = stockReader.findByBookIds(bookIds);
+            var availabilities = availabilityReader.findByBookIds(bookIds);
             var now = clock.now();
             var items = matches.stream().map(book -> {
-                var stock = stocks.get(book.getBookId());
-                BookDtos.Availability availability = stock == null ? null
-                        : new BookDtos.Availability(stock.getAvailableCopies(), stock.getTotalCopies(), now,
+                var snapshot = availabilities.get(book.getBookId());
+                BookDtos.Availability availability = snapshot == null ? null
+                        : new BookDtos.Availability(snapshot.getCapacityType(), snapshot.getLicensedSeats(),
+                        snapshot.getAvailable(), snapshot.isHasCapacity(), now,
                         BookDtos.AvailabilitySource.DATABASE);
                 return new BookDtos.BookResponse(Long.toUnsignedString(book.getBookId()), book.getIsbn(),
                         book.getTitle(), book.getSubtitle(), book.getAuthors(), book.getPublisher(),
@@ -131,7 +139,7 @@ public class CatalogService {
         }
     }
 
-    /** 建立草稿书目及其零容量库存，并在同一交易写入 BookCreated 事件。 */
+    /** 建立草稿书目及其授权类型，并在同一交易写入 BookCreated 事件。 */
     @Transactional(timeout = 3)
     public BookDtos.BookResponse create(BookMetadata metadata) {
         // 应用层统一使用雪花演算法产生资料库主键，API 回应时再转成十进位字串。
@@ -145,13 +153,14 @@ public class CatalogService {
             throw DomainException.of(ErrorCode.DUPLICATE_ISBN);
         }
 
-        // Lending 服务使用 MANDATORY 传播，书目与零库存会在本交易中共同提交。
-        inventory.initializeForNewBook(bookId);
+        // Lending 服务使用 MANDATORY 传播，书目与授权条款会在本交易中共同提交。
+        capacityService.initialize(bookId, metadata.getFormat());
 
         // 重新读取持久化结果，确保回应与事件使用资料库实际保存的版本及预设状态。
         BookRow row = mapper.findById(bookId);
         writeCatalogEvent(DomainEventType.BOOK_CREATED, row);
-        return BookDtos.BookResponse.from(row, objectMapper, clock.now());
+        var availability = availabilityReader.findByBookIds(List.of(bookId)).get(bookId);
+        return BookDtos.BookResponse.from(row, objectMapper, clock.now(), availability);
     }
 
     /**
@@ -162,6 +171,14 @@ public class CatalogService {
         // 更新请求必须携带已读取的版本，才能辨识并拒绝遗失更新。
         if (expectedVersion == null || expectedVersion < 1) {
             throw DomainException.of(ErrorCode.VALIDATION_FAILED, "version is required");
+        }
+
+        BookRow current = mapper.findById(bookId);
+        if (current == null) {
+            throw DomainException.of(ErrorCode.BOOK_NOT_FOUND);
+        }
+        if (current.getFormat() != metadata.getFormat()) {
+            throw DomainException.of(ErrorCode.FORMAT_CHANGE_NOT_ALLOWED);
         }
 
         // SQL 在 WHERE 子句比对 version，成功时同时将资料库版本加一。
@@ -182,7 +199,8 @@ public class CatalogService {
         // 事件与回应都使用更新后快照，事件 aggregateVersion 因此等于新的书目版本。
         BookRow row = mapper.findById(bookId);
         writeCatalogEvent(DomainEventType.BOOK_UPDATED, row);
-        return BookDtos.BookResponse.from(row, objectMapper, clock.now());
+        var availability = availabilityReader.findByBookIds(List.of(bookId)).get(bookId);
+        return BookDtos.BookResponse.from(row, objectMapper, clock.now(), availability);
     }
 
     /**
@@ -209,33 +227,36 @@ public class CatalogService {
         if (changed == 0) {
             // 已经处于目标状态表示重复命令；其他状态表示迁移前提已不成立。
             if (row.getStatus() == target) {
-                return BookDtos.BookResponse.from(row, objectMapper, clock.now());
+                var availability = availabilityReader.findByBookIds(List.of(bookId)).get(bookId);
+                return BookDtos.BookResponse.from(row, objectMapper, clock.now(), availability);
             }
             throw DomainException.of(ErrorCode.VERSION_CONFLICT,
                     "Book status does not allow this transition");
         }
 
         writeCatalogEvent(eventType, row);
-        return BookDtos.BookResponse.from(row, objectMapper, clock.now());
+        var availability = availabilityReader.findByBookIds(List.of(bookId)).get(bookId);
+        return BookDtos.BookResponse.from(row, objectMapper, clock.now(), availability);
     }
 
     /**
-     * 调整借阅总容量；总量不可低于目前借出数量。
+     * 调整电子书授权席位；席位不可低于目前有效借阅数量。
      */
-    @Transactional(timeout = 3)
-    public BookDtos.BookResponse resizeStock(long bookId, int newTotal) {
-        // 普通读取只用于区分书目不存在；容量不变量由 Lending 的条件更新保护。
+    @Transactional(isolation = Isolation.READ_COMMITTED, timeout = 3)
+    public BookDtos.BookResponse changeLicensedSeats(long bookId, int licensedSeats) {
+        // 普通读取用于区分书目不存在；容量不变量由 Lending 的锁与事实统计保护。
         BookRow book = mapper.findById(bookId);
         if (book == null) {
             throw DomainException.of(ErrorCode.BOOK_NOT_FOUND);
         }
 
-        // 库存不变量及 StockResized 事件由资料所有者 Lending 统一处理。
-        inventory.resize(bookId, newTotal);
+        // 授权不变量及 CapacityChanged 事件由资料所有者 Lending 统一处理。
+        capacityService.changeLicensedSeats(bookId, licensedSeats);
 
-        // 调整成功后重新查询 JOIN 结果，回传最新的总容量、可借容量及库存版本。
+        // 调整成功后重新读取书目与即时授权可用性。
         BookRow row = mapper.findById(bookId);
-        return BookDtos.BookResponse.from(row, objectMapper, clock.now());
+        var availability = availabilityReader.findByBookIds(List.of(bookId)).get(bookId);
+        return BookDtos.BookResponse.from(row, objectMapper, clock.now(), availability);
     }
 
     /** 将完整书目快照写入事件酬载，供下游以版本号更新读取模型。 */

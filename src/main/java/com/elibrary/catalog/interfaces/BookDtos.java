@@ -3,8 +3,8 @@ package com.elibrary.catalog.interfaces;
 import com.elibrary.catalog.domain.BookFormat;
 import com.elibrary.catalog.domain.BookStatus;
 import com.elibrary.catalog.infrastructure.BookRow;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
+import com.elibrary.lending.application.AvailabilitySnapshot;
+import com.elibrary.lending.domain.LendingCapacityType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -35,16 +35,22 @@ public final class BookDtos {
     @Getter
     @RequiredArgsConstructor
     public static final class Availability {
+        /** 授权方式：电子书为 LIMITED，期刊为 UNLIMITED。 */
+        private final LendingCapacityType capacityType;
+
+        /** 有限授权购买的总席位；无限授权时为 {@code null}。 */
+        private final Integer licensedSeats;
+
         /** 查询当下仍可建立借阅的席位数量。 */
         private final Integer available;
 
-        /** 管理端为此书设定的借阅总容量，包含已借出与可借席位。 */
-        private final Integer total;
+        /** 查询当下是否仍有授权容量。 */
+        private final boolean hasCapacity;
 
-        /** 应用程式组装此库存快照的 UTC 时间。 */
+        /** 应用程式组装此授权快照的 UTC 时间。 */
         private final Instant asOf;
 
-        /** 库存快照来源；目前 MySQL 权威查询固定回传 {@code DATABASE}。 */
+        /** 授权快照来源；目前 MySQL 权威查询固定回传 {@code DATABASE}。 */
         private final AvailabilitySource source;
     }
 
@@ -94,18 +100,19 @@ public final class BookDtos {
         /** 书目乐观锁版本；书目中继资料或状态改变时递增。 */
         private final long version;
 
-        /** 动态借阅容量快照；书目尚未建立库存资料时为 {@code null}。 */
+        /** 动态授权容量快照；书目尚未建立授权资料时为 {@code null}。 */
         private final Availability availability;
 
-        /** 将持久化查询模型转为 API 回应，并解析作者 JSON 与库存快照。 */
-        public static BookResponse from(BookRow row, ObjectMapper objectMapper, Instant asOf) {
+        /** 将持久化查询模型转为 API 回应，并解析作者 JSON 与授权快照。 */
+        public static BookResponse from(BookRow row, ObjectMapper objectMapper, Instant asOf,
+                                        AvailabilitySnapshot snapshot) {
             try {
                 // authors 在 MySQL 以 JSON 阵列保存，API 对外还原为具型别的字串清单。
                 List<String> authors = objectMapper.readValue(row.getAuthors(), new TypeReference<>() { });
 
-                // LEFT JOIN 未取得库存列时保持 null；正常书目则标示权威资料库来源与快照时间。
-                Availability availability = row.getAvailableCopies() == null ? null
-                        : new Availability(row.getAvailableCopies(), row.getTotalCopies(), asOf,
+                Availability availability = snapshot == null ? null
+                        : new Availability(snapshot.getCapacityType(), snapshot.getLicensedSeats(),
+                        snapshot.getAvailable(), snapshot.isHasCapacity(), asOf,
                         AvailabilitySource.DATABASE);
 
                 // BIGINT UNSIGNED 识别码统一转为十进位字串，避免 JSON 客户端发生精度损失。
@@ -202,14 +209,4 @@ public final class BookDtos {
         private Long version;
     }
 
-    /** 调整书籍总馆藏数量的输入资料。 */
-    @Getter
-    @Setter
-    @NoArgsConstructor
-    public static class StockRequest {
-        /** 新的借阅总容量，范围为 0 至 100,000，且不得低于目前已借出数量。 */
-        @Min(0)
-        @Max(100000)
-        private int totalCopies;
-    }
 }

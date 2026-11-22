@@ -1,32 +1,18 @@
 package com.elibrary.lending.infrastructure;
 
+import com.elibrary.lending.domain.LendingCapacityType;
 import com.elibrary.lending.domain.LoanStatus;
-import com.elibrary.lending.domain.ReturnReason;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * 借阅持久层契约。SQL 与动态条件统一维护于
- * {@code mybatis/lending/LendingMapper.xml}，介面只表达资料操作语义。
- */
+/** 借阅持久层契约；所有 SQL 集中维护于 MyBatis XML。 */
 @Mapper
 public interface LendingMapper {
-    // 使用者借阅帐户。
-    int ensureAccount(@Param("userId") long userId, @Param("now") LocalDateTime now);
+    MemberRow lockMember(@Param("memberId") long memberId);
 
-    Integer lockAccount(@Param("userId") long userId);
-
-    int occupyQuota(@Param("userId") long userId, @Param("maxActive") int maxActive,
-                    @Param("now") LocalDateTime now);
-
-    int releaseQuota(@Param("userId") long userId, @Param("now") LocalDateTime now);
-
-    Long accountVersion(@Param("userId") long userId);
-
-    // 持久化幂等请求。
     int insertRequest(@Param("requestId") long requestId, @Param("userId") long userId,
                       @Param("idemKey") String idemKey, @Param("bookId") long bookId,
                       @Param("now") LocalDateTime now);
@@ -34,41 +20,49 @@ public interface LendingMapper {
     LoanRow findLoanByIdempotencyKey(@Param("userId") long userId,
                                      @Param("idemKey") String idemKey);
 
-    // 权威书籍库存。
-    int initializeStock(@Param("bookId") long bookId, @Param("now") LocalDateTime now);
+    int initializeCapacity(@Param("bookId") long bookId,
+                           @Param("capacityType") LendingCapacityType capacityType,
+                           @Param("licensedSeats") Integer licensedSeats,
+                           @Param("now") LocalDateTime now);
 
-    int resizeStock(@Param("bookId") long bookId, @Param("newTotal") int newTotal,
-                    @Param("now") LocalDateTime now);
+    LendingCapacityRow lockCapacity(@Param("bookId") long bookId);
 
-    LendingStockRow findStock(@Param("bookId") long bookId);
+    LendingCapacityRow findCapacity(@Param("bookId") long bookId,
+                                    @Param("now") LocalDateTime now);
 
-    List<LendingStockRow> findStocks(@Param("bookIds") List<Long> bookIds);
+    List<LendingCapacityRow> findCapacities(@Param("bookIds") List<Long> bookIds,
+                                            @Param("now") LocalDateTime now);
 
-    Integer lockStock(@Param("bookId") long bookId);
+    int updateLicensedSeats(@Param("bookId") long bookId,
+                            @Param("licensedSeats") int licensedSeats,
+                            @Param("now") LocalDateTime now);
 
-    int occupyStock(@Param("bookId") long bookId, @Param("now") LocalDateTime now);
+    long countActiveByMember(@Param("memberId") long memberId,
+                             @Param("now") LocalDateTime now);
 
-    int releaseStock(@Param("bookId") long bookId, @Param("now") LocalDateTime now);
+    long countActiveByBook(@Param("bookId") long bookId,
+                           @Param("now") LocalDateTime now);
 
-    Long stockVersion(@Param("bookId") long bookId);
+    boolean existsActive(@Param("memberId") long memberId, @Param("bookId") long bookId,
+                         @Param("now") LocalDateTime now);
 
-    // 借阅生命周期与寻址分页查询。
+    List<LoanRow> findOverdueByMemberForUpdate(@Param("memberId") long memberId,
+                                                @Param("now") LocalDateTime now);
+
     int insertLoan(LoanRow loan);
 
     LoanRow findLoan(@Param("loanId") long loanId, @Param("userId") long userId);
 
     LoanRow lockLoan(@Param("loanId") long loanId, @Param("userId") long userId);
 
-    int returnLoan(@Param("loanId") long loanId, @Param("userId") long userId,
-                   @Param("reason") ReturnReason reason,
-                   @Param("expectedStatus") LoanStatus expectedStatus,
-                   @Param("targetStatus") LoanStatus targetStatus,
-                   @Param("now") LocalDateTime now);
+    LoanRow lockLoanById(@Param("loanId") long loanId);
+
+    int closeLoan(@Param("loan") LoanRow loan, @Param("now") LocalDateTime now);
 
     List<LoanRow> listLoans(@Param("userId") long userId, @Param("status") LoanStatus status,
+                            @Param("now") LocalDateTime now,
                             @Param("afterLoanId") Long afterLoanId,
                             @Param("limit") int limit);
 
-    List<LoanRow> findExpired(@Param("status") LoanStatus status,
-                              @Param("now") LocalDateTime now, @Param("limit") int limit);
+    List<LoanRow> findExpired(@Param("now") LocalDateTime now, @Param("limit") int limit);
 }

@@ -13,7 +13,8 @@ public enum DomainEventType {
     BOOK_OFFLINED("BookOfflined"),
     BOOK_BORROWED("BookBorrowed"),
     BOOK_RETURNED("BookReturned"),
-    STOCK_RESIZED("StockResized");
+    LOAN_EXPIRED("LoanExpired"),
+    CAPACITY_CHANGED("CapacityChanged");
 
     private final String wireValue;
 }

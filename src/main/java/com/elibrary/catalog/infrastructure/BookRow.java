@@ -9,7 +9,7 @@ import lombok.Setter;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/** 书目与可借数量的持久化查询模型。 */
+/** 书目持久化查询模型。 */
 @Getter
 @Setter
 @NoArgsConstructor
@@ -34,8 +34,4 @@ public class BookRow {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
-    // 由书目查询联结 lending_stock 取得；未联结库存时可为 null。
-    private Integer totalCopies;
-    private Integer availableCopies;
-    private Long stockVersion;
 }

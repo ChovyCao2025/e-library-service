@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 提供管理员书目与借阅席位维护 API。所有端点都会在进入应用服务前验证 ADMIN 角色。
+ * 提供管理员书目与数字授权维护 API。所有端点都会在进入应用服务前验证 ADMIN 角色。
  */
 @RestController
 @Validated
@@ -28,7 +28,7 @@ public class AdminBookController {
     private final CatalogService service;
 
     /**
-     * 建立 DRAFT 书目，并在同一事务内初始化零容量借阅库存。
+     * 建立 DRAFT 书目，并在同一事务内初始化对应的数字授权类型。
      *
      * @param request 经过字段验证的书目创建数据
      * @return 新建书目的统一响应
@@ -78,17 +78,17 @@ public class AdminBookController {
     }
 
     /**
-     * 调整总借阅席位；新总量不得低于当前已借出的数量。
+     * 调整电子书授权席位；新席位不得低于当前有效借阅数量。
      *
      * @param bookId 待调整书籍标识码，必须为正整数
-     * @param request 经过字段验证的新席位总量
-     * @return 调整后书目与可借数量的统一响应
+     * @param request 经过字段验证的新授权席位
+     * @return 调整后书目与授权可用性的统一响应
      */
-    @PutMapping("/{bookId}/stock")
-    public Resp<BookDtos.BookResponse> resizeStock(@PathVariable @Positive long bookId,
-                                                   @Valid @RequestBody BookDtos.StockRequest request) {
+    @PutMapping("/{bookId}/capacity")
+    public Resp<BookDtos.BookResponse> changeCapacity(@PathVariable @Positive long bookId,
+                                                       @Valid @RequestBody CapacityRequest request) {
         UserContext.requireAdmin();
-        return Resp.success(service.resizeStock(bookId, request.getTotalCopies()));
+        return Resp.success(service.changeLicensedSeats(bookId, request.getLicensedSeats()));
     }
 
     /**

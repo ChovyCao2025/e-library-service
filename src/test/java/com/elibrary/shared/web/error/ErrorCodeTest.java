@@ -21,10 +21,10 @@ class ErrorCodeTest {
     @Test
     void exceptionHandlerUsesCodeAndMessageDefinition() {
         var handler = new GlobalExceptionHandler();
-        var response = handler.handleDomain(DomainException.of(ErrorCode.BOOK_SOLD_OUT));
+        var response = handler.handleDomain(DomainException.of(ErrorCode.NO_LICENSE_AVAILABLE));
 
-        assertThat(response.getCode()).isEqualTo(ErrorCode.BOOK_SOLD_OUT.getCode());
-        assertThat(response.getMsg()).isEqualTo(ErrorCode.BOOK_SOLD_OUT.getMsg());
+        assertThat(response.getCode()).isEqualTo(ErrorCode.NO_LICENSE_AVAILABLE.getCode());
+        assertThat(response.getMsg()).isEqualTo(ErrorCode.NO_LICENSE_AVAILABLE.getMsg());
         assertThat(response.getData()).isNotNull();
     }
 }

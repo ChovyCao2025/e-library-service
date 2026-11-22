@@ -1,7 +1,6 @@
 package com.elibrary.lending.interfaces;
 
 import com.elibrary.lending.application.LendingService;
-import com.elibrary.lending.domain.ReturnReason;
 import com.elibrary.shared.web.api.ApiHeaders;
 import com.elibrary.shared.web.api.ApiPagination;
 import com.elibrary.shared.web.api.Resp;
@@ -74,11 +73,11 @@ public class LoanController {
     @PostMapping("/loans/{loanId}/return")
     public Resp<LendingDtos.LoanResponse> returnLoan(@PathVariable @Positive long loanId) {
         return Resp.success(service.returnLoan(
-                UserContext.require().getUserId(), loanId, ReturnReason.MANUAL));
+                UserContext.require().getUserId(), loanId));
     }
 
     /**
-     * 根据 BORROWED 或 RETURNED 状态查询当前用户的借阅，结果按照借阅标识码递减排列。
+     * 根据 BORROWED、RETURNED、EXPIRED 或 ALL 查询当前用户的借阅。
      *
      * @param status      借阅状态；未提供时默认查询 BORROWED
      * @param afterLoanId 上一页最后一笔借阅标识码；未提供时从第一页开始

@@ -24,10 +24,10 @@ class RespTest {
         MDC.put("traceId", "trace-001");
         try {
             var detail = ErrorDetail.from(false, 123L);
-            var response = Resp.fail(ErrorCode.BOOK_SOLD_OUT, detail);
+            var response = Resp.fail(ErrorCode.NO_LICENSE_AVAILABLE, detail);
 
-            assertThat(response.getCode()).isEqualTo(ErrorCode.BOOK_SOLD_OUT.getCode());
-            assertThat(response.getMsg()).isEqualTo(ErrorCode.BOOK_SOLD_OUT.getMsg());
+            assertThat(response.getCode()).isEqualTo(ErrorCode.NO_LICENSE_AVAILABLE.getCode());
+            assertThat(response.getMsg()).isEqualTo(ErrorCode.NO_LICENSE_AVAILABLE.getMsg());
             assertThat(response.getData().getTraceId()).isEqualTo("trace-001");
             assertThat(response.getData().getRequestId()).isEqualTo("123");
             assertThat(Resp.isSuccess(response)).isFalse();

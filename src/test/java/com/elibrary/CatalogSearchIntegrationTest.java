@@ -19,7 +19,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 以真实 MySQL 与 Elasticsearch 验证回填、前缀搜索、库存组装和版本幂等。 */
+/** 以真实 MySQL 与 Elasticsearch 验证回填、前缀搜索、授权组装和版本幂等。 */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
         "app.role=api",
@@ -57,7 +57,7 @@ class CatalogSearchIntegrationTest {
     @Autowired ElasticsearchClient elasticsearch;
 
     @Test
-    void prefixSearchUsesElasticsearchAndCombinesDatabaseStock() {
+    void prefixSearchUsesElasticsearchAndCombinesDatabaseAvailability() {
         var page = catalog.browse("E-Library Demo Book 9", null, null, null, null, 5);
 
         assertThat(page.getItems()).hasSize(5);
@@ -65,7 +65,8 @@ class CatalogSearchIntegrationTest {
         assertThat(page.getItems()).allSatisfy(book -> {
             assertThat(book.getTitle()).startsWith("E-Library Demo Book 9");
             assertThat(book.getAvailability().getAvailable()).isEqualTo(5);
-            assertThat(book.getAvailability().getTotal()).isEqualTo(5);
+            assertThat(book.getAvailability().getLicensedSeats()).isEqualTo(5);
+            assertThat(book.getAvailability().isHasCapacity()).isTrue();
         });
     }
 

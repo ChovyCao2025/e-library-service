@@ -32,14 +32,17 @@ SELECT 3000000 + n,
        1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)
 FROM seq;
 
-INSERT IGNORE INTO lending_stock(
-  book_id, total_copies, available_copies, version, updated_at
+INSERT IGNORE INTO lending_capacity(
+  book_id, capacity_type, licensed_seats, version, updated_at
 )
-SELECT book_id, 5 + (book_id % 16), 5 + (book_id % 16), 0, UTC_TIMESTAMP(3)
+SELECT book_id,
+       IF(format = 'JOURNAL', 'UNLIMITED', 'LIMITED'),
+       IF(format = 'JOURNAL', NULL, 5 + (book_id % 16)),
+       0, UTC_TIMESTAMP(3)
 FROM book
 WHERE book_id BETWEEN 3000000 AND 3099999;
 
-ANALYZE TABLE book, lending_stock;
+ANALYZE TABLE book, lending_capacity;
 
 SELECT COUNT(*) AS books,
        SUM(status = 'PUBLISHED') AS published,

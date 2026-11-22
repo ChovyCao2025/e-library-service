@@ -53,7 +53,7 @@ public class BookController {
     }
 
     /**
-     * 查询单本已上架书籍。响应包含动态库存，因此停用 HTTP 缓存以避免显示过期余量。
+     * 查询单本已上架书籍。响应包含动态授权可用性，因此停用 HTTP 缓存以避免显示过期余量。
      *
      * @param bookId   书籍标识码，必须为正整数
      * @param response HTTP 响应，用于设置禁止缓存响应头

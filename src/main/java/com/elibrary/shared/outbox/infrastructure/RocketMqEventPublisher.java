@@ -66,7 +66,7 @@ public class RocketMqEventPublisher implements EventPublisher, AutoCloseable {
         producer.send(message);
     }
 
-    /** 将书目、借阅库存与 Loan 事件分流到各自 Topic。 */
+    /** 将书目、授权容量与 Loan 事件分流到各自 Topic。 */
     private static String topic(OutboxEventRow event) {
         return AggregateType.fromWireValue(event.getAggregateType()).getTopic();
     }

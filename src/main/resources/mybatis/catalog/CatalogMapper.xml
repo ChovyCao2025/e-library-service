@@ -5,23 +5,19 @@
   <sql id="bookColumns">
     b.book_id, b.isbn, b.title, b.subtitle, b.authors, b.publisher, b.category_id,
     b.language, b.description, b.cover_url, b.published_date, b.format, b.status,
-    b.version, b.created_at, b.updated_at, s.total_copies, s.available_copies,
-    s.version AS stock_version
+    b.version, b.created_at, b.updated_at
   </sql>
 
   <sql id="lockedBookColumns">
     b.book_id, b.isbn, b.title, b.subtitle, b.authors, b.publisher, b.category_id,
     b.language, b.description, b.cover_url, b.published_date, b.format, b.status,
-    b.version, b.created_at, b.updated_at,
-    CAST(NULL AS SIGNED) AS total_copies, CAST(NULL AS SIGNED) AS available_copies,
-    CAST(NULL AS SIGNED) AS stock_version
+    b.version, b.created_at, b.updated_at
   </sql>
 
   <!-- 公开读取与交易内书目快照。 -->
   <select id="findById" resultType="com.elibrary.catalog.infrastructure.BookRow">
     SELECT <include refid="bookColumns"/>
     FROM book b
-    LEFT JOIN lending_stock s ON s.book_id = b.book_id
     WHERE b.book_id = #{bookId}
   </select>
 
@@ -35,7 +31,6 @@
   <select id="browse" resultType="com.elibrary.catalog.infrastructure.BookRow">
     SELECT <include refid="bookColumns"/>
     FROM book b
-    LEFT JOIN lending_stock s ON s.book_id = b.book_id
     WHERE b.status = #{status}
       AND b.book_id &gt; #{afterId}
     <if test="query != null and query != ''">
