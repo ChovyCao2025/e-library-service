@@ -40,20 +40,10 @@
   </insert>
 
   <select id="lockCapacity" resultType="com.elibrary.lending.infrastructure.LendingCapacityRow">
-    SELECT book_id, capacity_type, licensed_seats, 0 AS active_loans, version, updated_at
+    SELECT book_id, capacity_type, licensed_seats, version, updated_at
     FROM lending_capacity
     WHERE book_id = #{bookId}
     FOR UPDATE
-  </select>
-
-  <select id="findCapacity" resultType="com.elibrary.lending.infrastructure.LendingCapacityRow">
-    SELECT c.book_id, c.capacity_type, c.licensed_seats,
-           COUNT(l.loan_id) AS active_loans, c.version, c.updated_at
-    FROM lending_capacity c
-    LEFT JOIN loan l ON l.book_id = c.book_id
-      AND l.status = 'BORROWED' AND l.due_at &gt; #{now}
-    WHERE c.book_id = #{bookId}
-    GROUP BY c.book_id, c.capacity_type, c.licensed_seats, c.version, c.updated_at
   </select>
 
   <select id="findCapacities" resultType="com.elibrary.lending.infrastructure.LendingCapacityRow">

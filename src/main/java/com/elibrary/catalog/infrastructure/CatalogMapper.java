@@ -36,6 +36,7 @@ public interface CatalogMapper {
 
     int changeStatus(@Param("bookId") long bookId,
                      @Param("allowedSources") List<BookStatus> allowedSources,
-                     @Param("status") BookStatus status, @Param("now") LocalDateTime now);
+                     @Param("status") BookStatus status, @Param("version") long version,
+                     @Param("now") LocalDateTime now);
 
 }

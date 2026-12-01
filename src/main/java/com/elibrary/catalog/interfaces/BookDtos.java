@@ -1,10 +1,9 @@
 package com.elibrary.catalog.interfaces;
 
+import com.elibrary.catalog.application.BookView;
 import com.elibrary.catalog.domain.BookFormat;
 import com.elibrary.catalog.domain.BookStatus;
-import com.elibrary.catalog.infrastructure.BookRow;
-import com.elibrary.lending.application.AvailabilitySnapshot;
-import com.elibrary.lending.domain.LendingCapacityType;
+import com.elibrary.lending.api.CapacityType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -15,9 +14,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -36,7 +32,7 @@ public final class BookDtos {
     @RequiredArgsConstructor
     public static final class Availability {
         /** 授权方式：电子书为 LIMITED，期刊为 UNLIMITED。 */
-        private final LendingCapacityType capacityType;
+        private final CapacityType capacityType;
 
         /** 有限授权购买的总席位；无限授权时为 {@code null}。 */
         private final Integer licensedSeats;
@@ -103,27 +99,19 @@ public final class BookDtos {
         /** 动态授权容量快照；书目尚未建立授权资料时为 {@code null}。 */
         private final Availability availability;
 
-        /** 将持久化查询模型转为 API 回应，并解析作者 JSON 与授权快照。 */
-        public static BookResponse from(BookRow row, ObjectMapper objectMapper, Instant asOf,
-                                        AvailabilitySnapshot snapshot) {
-            try {
-                // authors 在 MySQL 以 JSON 阵列保存，API 对外还原为具型别的字串清单。
-                List<String> authors = objectMapper.readValue(row.getAuthors(), new TypeReference<>() { });
+        /** 将应用层书目视图转换为 HTTP 回应。 */
+        public static BookResponse from(BookView view) {
+            var snapshot = view.getAvailability();
+            Availability availability = snapshot == null ? null
+                    : new Availability(snapshot.getCapacityType(), snapshot.getLicensedSeats(),
+                    snapshot.getAvailable(), snapshot.isHasCapacity(), view.getAvailabilityAsOf(),
+                    AvailabilitySource.DATABASE);
 
-                Availability availability = snapshot == null ? null
-                        : new Availability(snapshot.getCapacityType(), snapshot.getLicensedSeats(),
-                        snapshot.getAvailable(), snapshot.isHasCapacity(), asOf,
-                        AvailabilitySource.DATABASE);
-
-                // BIGINT UNSIGNED 识别码统一转为十进位字串，避免 JSON 客户端发生精度损失。
-                return new BookResponse(Long.toUnsignedString(row.getBookId()), row.getIsbn(), row.getTitle(),
-                        row.getSubtitle(), authors, row.getPublisher(), Long.toUnsignedString(row.getCategoryId()),
-                        row.getLanguage(), row.getDescription(), row.getCoverUrl(), row.getPublishedDate(),
-                        row.getFormat(), row.getStatus(), row.getVersion(), availability);
-            } catch (JacksonException exception) {
-                // 作者 JSON 由服务自身写入；解析失败代表持久化资料已违反内部格式约定。
-                throw new IllegalStateException("Invalid authors JSON in catalog", exception);
-            }
+            return new BookResponse(Long.toUnsignedString(view.getBookId()), view.getIsbn(), view.getTitle(),
+                    view.getSubtitle(), view.getAuthors(), view.getPublisher(),
+                    Long.toUnsignedString(view.getCategoryId()), view.getLanguage(), view.getDescription(),
+                    view.getCoverUrl(), view.getPublishedDate(), view.getFormat(), view.getStatus(),
+                    view.getVersion(), availability);
         }
     }
 
@@ -139,6 +127,13 @@ public final class BookDtos {
 
         /** 是否仍有下一页资料。 */
         private final boolean hasMore;
+
+        public static BookPage from(com.elibrary.catalog.application.BookPage page) {
+            return new BookPage(page.getItems().stream().map(BookResponse::from).toList(),
+                    page.getNextBookId() == null ? null
+                            : Long.toUnsignedString(page.getNextBookId()),
+                    page.isHasMore());
+        }
     }
 
     /** 创建与更新书目共用的元数据输入。 */

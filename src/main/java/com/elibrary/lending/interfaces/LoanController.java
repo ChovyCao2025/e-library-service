@@ -50,7 +50,7 @@ public class LoanController {
         if (result.isReplay()) {
             response.setHeader(ApiHeaders.IDEMPOTENT_REPLAY, Boolean.TRUE.toString());
         }
-        return Resp.success(result.getLoan());
+        return Resp.success(LendingDtos.LoanResponse.from(result.getLoan()));
     }
 
     /**
@@ -61,7 +61,8 @@ public class LoanController {
      */
     @GetMapping("/loans/{loanId}")
     public Resp<LendingDtos.LoanResponse> get(@PathVariable @Positive long loanId) {
-        return Resp.success(service.getLoan(UserContext.require().getUserId(), loanId));
+        return Resp.success(LendingDtos.LoanResponse.from(
+                service.getLoan(UserContext.require().getUserId(), loanId)));
     }
 
     /**
@@ -72,8 +73,8 @@ public class LoanController {
      */
     @PostMapping("/loans/{loanId}/return")
     public Resp<LendingDtos.LoanResponse> returnLoan(@PathVariable @Positive long loanId) {
-        return Resp.success(service.returnLoan(
-                UserContext.require().getUserId(), loanId));
+        return Resp.success(LendingDtos.LoanResponse.from(service.returnLoan(
+                UserContext.require().getUserId(), loanId)));
     }
 
     /**
@@ -90,8 +91,8 @@ public class LoanController {
             @RequestParam(required = false) @Positive Long afterLoanId,
             @RequestParam(defaultValue = ApiPagination.DEFAULT_PAGE_SIZE)
             @Min(ApiPagination.MIN_PAGE_SIZE) @Max(ApiPagination.MAX_PAGE_SIZE) int size) {
-        return Resp.success(service.list(
-                UserContext.require().getUserId(), status, afterLoanId, size));
+        return Resp.success(LendingDtos.LoanPage.from(service.list(
+                UserContext.require().getUserId(), status, afterLoanId, size)));
     }
 
 }

@@ -1,6 +1,6 @@
 package com.elibrary.lending.application;
 
-import com.elibrary.lending.infrastructure.LoanRow;
+import com.elibrary.lending.domain.Loan;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -8,6 +8,6 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public final class BorrowResult {
-    private final LoanRow loan;
+    private final Loan loan;
     private final boolean replay;
 }

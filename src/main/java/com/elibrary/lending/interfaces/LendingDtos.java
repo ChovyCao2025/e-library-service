@@ -1,8 +1,8 @@
 package com.elibrary.lending.interfaces;
 
+import com.elibrary.lending.application.LoanView;
 import com.elibrary.lending.domain.LoanStatus;
 import com.elibrary.lending.domain.ReturnReason;
-import com.elibrary.lending.infrastructure.LoanRow;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import lombok.AccessLevel;
@@ -12,7 +12,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 
 /** 借阅 API 的请求与回应模型。 */
@@ -57,32 +56,13 @@ public final class LendingDtos {
         /** 归还原因，例如 {@code MANUAL} 或 {@code EXPIRED}；尚未归还时为 {@code null}。 */
         private final ReturnReason returnReason;
 
-        /** 将资料库 UTC 时间转为具时区语义的 API Instant。 */
-        public static LoanResponse from(LoanRow row, Instant now) {
-            var loan = row.toDomain();
-            LoanStatus effectiveStatus = loan.statusAt(now);
-            Instant effectiveClosedAt = loan.getClosedAt();
-            ReturnReason effectiveReason = loan.getReturnReason();
-            if (effectiveStatus == LoanStatus.EXPIRED && effectiveClosedAt == null) {
-                effectiveClosedAt = loan.getDueAt();
-                effectiveReason = ReturnReason.EXPIRED;
-            }
-            return new LoanResponse(Long.toUnsignedString(row.getRequestId()), Long.toUnsignedString(row.getLoanId()),
-                    Long.toUnsignedString(row.getBookId()), effectiveStatus,
-                    row.getBorrowedAt().toInstant(ZoneOffset.UTC), row.getDueAt().toInstant(ZoneOffset.UTC),
-                    effectiveClosedAt, effectiveReason);
+        /** 将应用层借阅视图转换为 HTTP 回应。 */
+        public static LoanResponse from(LoanView view) {
+            return new LoanResponse(Long.toUnsignedString(view.getRequestId()),
+                    Long.toUnsignedString(view.getLoanId()), Long.toUnsignedString(view.getBookId()),
+                    view.getStatus(), view.getBorrowedAt(), view.getDueAt(),
+                    view.getClosedAt(), view.getReturnReason());
         }
-    }
-
-    /** 借阅结果及其幂等重放标记。 */
-    @Getter
-    @RequiredArgsConstructor
-    public static final class BorrowOutcome {
-        /** 本次请求对应的稳定借阅结果。 */
-        private final LoanResponse loan;
-
-        /** 是否由既有成功幂等请求重放；Controller 会据此加入重放标头。 */
-        private final boolean replay;
     }
 
     /** 依借阅识别码寻址的分页查询结果。 */
@@ -97,5 +77,12 @@ public final class LendingDtos {
 
         /** 是否仍有下一页资料。 */
         private final boolean hasMore;
+
+        public static LoanPage from(com.elibrary.lending.application.LoanPage page) {
+            return new LoanPage(page.getItems().stream().map(LoanResponse::from).toList(),
+                    page.getNextLoanId() == null ? null
+                            : Long.toUnsignedString(page.getNextLoanId()),
+                    page.isHasMore());
+        }
     }
 }

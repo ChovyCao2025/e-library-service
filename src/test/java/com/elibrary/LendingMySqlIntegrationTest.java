@@ -1,9 +1,12 @@
 package com.elibrary;
 
+import com.elibrary.lending.application.BorrowOutcome;
+import com.elibrary.lending.application.LendingApplicationException;
+import com.elibrary.lending.application.LendingApplicationFailure;
 import com.elibrary.lending.application.LendingService;
-import com.elibrary.lending.interfaces.LendingDtos;
-import com.elibrary.shared.web.api.ErrorCode;
-import com.elibrary.shared.web.error.DomainException;
+import com.elibrary.lending.application.LoanView;
+import com.elibrary.lending.domain.LendingFailure;
+import com.elibrary.lending.domain.LendingRuleViolation;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -57,13 +60,15 @@ class LendingMySqlIntegrationTest {
         assertThat(activeLoansByBook(bookId)).isEqualTo(1);
 
         assertThatThrownBy(() -> lending.borrow(10_002L, bookId, "integration-002"))
-                .isInstanceOfSatisfying(DomainException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.NO_LICENSE_AVAILABLE));
+                .isInstanceOfSatisfying(LendingRuleViolation.class,
+                        exception -> assertThat(exception.getFailure())
+                                .isEqualTo(LendingFailure.NO_LICENSE_AVAILABLE));
         assertThatThrownBy(() -> lending.borrow(10_001L, 1_000_001L, "integration-001"))
-                .isInstanceOfSatisfying(DomainException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+                .isInstanceOfSatisfying(LendingApplicationException.class,
+                        exception -> assertThat(exception.getFailure())
+                                .isEqualTo(LendingApplicationFailure.IDEMPOTENCY_KEY_REUSED));
 
-        long loanId = Long.parseUnsignedLong(created.getLoan().getLoanId());
+        long loanId = created.getLoan().getLoanId();
         var returned = lending.returnLoan(10_001L, loanId);
         var returnedAgain = lending.returnLoan(10_001L, loanId);
         assertThat(returnedAgain.getClosedAt()).isEqualTo(returned.getClosedAt());
@@ -161,16 +166,17 @@ class LendingMySqlIntegrationTest {
                 .isEqualTo("EXPIRED");
         assertThat(activeLoansByMember(memberId)).isEqualTo(1);
         assertThat(lending.list(memberId, "EXPIRED", null, 20).getItems())
-                .extracting(LendingDtos.LoanResponse::getLoanId)
-                .contains(Long.toUnsignedString(9_200_001L));
+                .extracting(LoanView::getLoanId)
+                .contains(9_200_001L);
         assertThat(lending.list(memberId, "ALL", null, 20).getItems()).hasSize(2);
     }
 
     @Test
     void suspendedMemberCannotBorrow() {
         assertThatThrownBy(() -> lending.borrow(10_003L, 1_000_004L, "suspended-member"))
-                .isInstanceOfSatisfying(DomainException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.MEMBER_SUSPENDED));
+                .isInstanceOfSatisfying(LendingRuleViolation.class,
+                        exception -> assertThat(exception.getFailure())
+                                .isEqualTo(LendingFailure.MEMBER_SUSPENDED));
     }
 
     private long borrowConcurrently(int requests, IntToLongFunction members,
@@ -188,9 +194,10 @@ class LendingMySqlIntegrationTest {
                         lending.borrow(members.applyAsLong(requestIndex), books.applyAsLong(requestIndex),
                                 keys.apply(requestIndex));
                         return true;
-                    } catch (DomainException exception) {
-                        assertThat(exception.getCode()).isIn(
-                                ErrorCode.NO_LICENSE_AVAILABLE, ErrorCode.LOAN_LIMIT_EXCEEDED);
+                    } catch (LendingRuleViolation exception) {
+                        assertThat(exception.getFailure()).isIn(
+                                LendingFailure.NO_LICENSE_AVAILABLE,
+                                LendingFailure.LOAN_LIMIT_EXCEEDED);
                         return false;
                     }
                 }));
@@ -207,7 +214,7 @@ class LendingMySqlIntegrationTest {
         }
     }
 
-    private LendingDtos.BorrowOutcome borrowTogether(
+    private BorrowOutcome borrowTogether(
             long userId, long bookId, String key,
             CountDownLatch ready, CountDownLatch start) throws InterruptedException {
         ready.countDown();

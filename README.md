@@ -59,7 +59,8 @@ flowchart LR
 - `catalog`：書目、中繼資料、上架狀態與管理操作。
 - `lending`：會員規則、數位授權容量、Loan 狀態機與借還交易。
 - `shared`：錯誤模型、身分上下文、ID、設定與 Outbox。
-- `application` 編排用例與交易，`domain` 保存領域型別，`infrastructure` 實作資料庫及外部系統，`interfaces` 提供 HTTP API。
+- `api` 保存跨上下文公開契約，`application` 編排用例與交易，`domain` 保存聚合與業務規則，`infrastructure` 實作持久化端口及外部系統，`interfaces` 提供 HTTP API。
+- Catalog 與 Lending 只透過彼此的 `api` 契約互動；應用層使用 Repository 端口，不直接依賴 MyBatis Mapper 或持久化 Row。
 
 ## 快速開始
 

@@ -36,7 +36,7 @@ public class AdminBookController {
     @PostMapping
     public Resp<BookDtos.BookResponse> create(@Valid @RequestBody BookDtos.BookCreateRequest request) {
         UserContext.requireAdmin();
-        return Resp.success(service.create(toMetadata(request)));
+        return Resp.success(BookDtos.BookResponse.from(service.create(toMetadata(request))));
     }
 
     /**
@@ -50,7 +50,8 @@ public class AdminBookController {
     public Resp<BookDtos.BookResponse> update(@PathVariable @Positive long bookId,
                                               @Valid @RequestBody BookDtos.BookUpdateRequest request) {
         UserContext.requireAdmin();
-        return Resp.success(service.update(bookId, request.getVersion(), toMetadata(request)));
+        return Resp.success(BookDtos.BookResponse.from(
+                service.update(bookId, request.getVersion(), toMetadata(request))));
     }
 
     /**
@@ -62,7 +63,8 @@ public class AdminBookController {
     @PostMapping("/{bookId}/publish")
     public Resp<BookDtos.BookResponse> publish(@PathVariable @Positive long bookId) {
         UserContext.requireAdmin();
-        return Resp.success(service.changeStatus(bookId, BookStatus.PUBLISHED));
+        return Resp.success(BookDtos.BookResponse.from(
+                service.changeStatus(bookId, BookStatus.PUBLISHED)));
     }
 
     /**
@@ -74,7 +76,8 @@ public class AdminBookController {
     @PostMapping("/{bookId}/offline")
     public Resp<BookDtos.BookResponse> offline(@PathVariable @Positive long bookId) {
         UserContext.requireAdmin();
-        return Resp.success(service.changeStatus(bookId, BookStatus.OFFLINE));
+        return Resp.success(BookDtos.BookResponse.from(
+                service.changeStatus(bookId, BookStatus.OFFLINE)));
     }
 
     /**
@@ -88,7 +91,8 @@ public class AdminBookController {
     public Resp<BookDtos.BookResponse> changeCapacity(@PathVariable @Positive long bookId,
                                                        @Valid @RequestBody CapacityRequest request) {
         UserContext.requireAdmin();
-        return Resp.success(service.changeLicensedSeats(bookId, request.getLicensedSeats()));
+        return Resp.success(BookDtos.BookResponse.from(
+                service.changeLicensedSeats(bookId, request.getLicensedSeats())));
     }
 
     /**

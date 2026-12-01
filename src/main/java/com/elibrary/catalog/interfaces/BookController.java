@@ -49,7 +49,8 @@ public class BookController {
             @RequestParam(required = false) @Positive Long afterBookId,
             @RequestParam(defaultValue = ApiPagination.DEFAULT_PAGE_SIZE)
             @Min(ApiPagination.MIN_PAGE_SIZE) @Max(ApiPagination.MAX_PAGE_SIZE) int size) {
-        return Resp.success(service.browse(q, categoryId, language, format, afterBookId, size));
+        return Resp.success(BookDtos.BookPage.from(
+                service.browse(q, categoryId, language, format, afterBookId, size)));
     }
 
     /**
@@ -62,6 +63,6 @@ public class BookController {
     @GetMapping("/{bookId}")
     public Resp<BookDtos.BookResponse> get(@PathVariable @Positive long bookId, HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
-        return Resp.success(service.get(bookId, false));
+        return Resp.success(BookDtos.BookResponse.from(service.get(bookId, false)));
     }
 }

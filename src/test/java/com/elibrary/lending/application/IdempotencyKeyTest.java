@@ -1,7 +1,5 @@
 package com.elibrary.lending.application;
 
-import com.elibrary.shared.web.api.ErrorCode;
-import com.elibrary.shared.web.error.DomainException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,14 +16,14 @@ class IdempotencyKeyTest {
 
     @Test
     void rejectsMissingWhitespaceAndOversizedKeys() {
-        assertCode(null, ErrorCode.MISSING_IDEMPOTENCY_KEY);
-        assertCode("has space", ErrorCode.VALIDATION_FAILED);
-        assertCode("a".repeat(65), ErrorCode.VALIDATION_FAILED);
+        assertCode(null, LendingApplicationFailure.MISSING_IDEMPOTENCY_KEY);
+        assertCode("has space", LendingApplicationFailure.VALIDATION_FAILED);
+        assertCode("a".repeat(65), LendingApplicationFailure.VALIDATION_FAILED);
     }
 
-    private static void assertCode(String value, ErrorCode code) {
+    private static void assertCode(String value, LendingApplicationFailure failure) {
         assertThatThrownBy(() -> LendingService.validateIdempotencyKey(value))
-                .isInstanceOfSatisfying(DomainException.class,
-                        exception -> assertThat(exception.getCode()).isEqualTo(code));
+                .isInstanceOfSatisfying(LendingApplicationException.class,
+                        exception -> assertThat(exception.getFailure()).isEqualTo(failure));
     }
 }

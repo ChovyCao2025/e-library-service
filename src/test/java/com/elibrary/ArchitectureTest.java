@@ -34,6 +34,33 @@ class ArchitectureTest {
                     "..shared.web.error..", "..shared.web.security..");
 
     @ArchTest
+    static final ArchRule BUSINESS_APPLICATIONS_USE_PORTS = noClasses()
+            .that().resideInAnyPackage("..catalog.application..", "..lending.application..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..catalog.infrastructure..", "..catalog.interfaces..",
+                    "..lending.infrastructure..", "..lending.interfaces..");
+
+    @ArchTest
+    static final ArchRule INTERFACES_DO_NOT_USE_PERSISTENCE_MODELS = noClasses()
+            .that().resideInAnyPackage("..catalog.interfaces..", "..lending.interfaces..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..catalog.infrastructure..", "..lending.infrastructure..");
+
+    @ArchTest
+    static final ArchRule LENDING_USES_ONLY_CATALOG_API = noClasses()
+            .that().resideInAPackage("..lending..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..catalog.application..", "..catalog.domain..",
+                    "..catalog.infrastructure..", "..catalog.interfaces..");
+
+    @ArchTest
+    static final ArchRule CATALOG_USES_ONLY_LENDING_API = noClasses()
+            .that().resideInAPackage("..catalog..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "..lending.application..", "..lending.domain..",
+                    "..lending.infrastructure..", "..lending.interfaces..");
+
+    @ArchTest
     static final ArchRule SQL_BELONGS_IN_MAPPER_XML = noMethods()
             .should().beAnnotatedWith(Select.class)
             .orShould().beAnnotatedWith(Insert.class)

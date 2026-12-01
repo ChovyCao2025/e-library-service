@@ -27,9 +27,6 @@ public interface LendingMapper {
 
     LendingCapacityRow lockCapacity(@Param("bookId") long bookId);
 
-    LendingCapacityRow findCapacity(@Param("bookId") long bookId,
-                                    @Param("now") LocalDateTime now);
-
     List<LendingCapacityRow> findCapacities(@Param("bookIds") List<Long> bookIds,
                                             @Param("now") LocalDateTime now);
 
